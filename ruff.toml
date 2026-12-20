@@ -1,0 +1,19 @@
+# Ruff configuration (linter + formatter), used locally, by pre-commit and in CI.
+target-version = "py312"
+line-length = 100
+force-exclude = true
+extend-exclude = [".venv", "venv", "node_modules"]
+
+[lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+    "DJ",  # flake8-django
+]
+
+[format]
+quote-style = "double"

@@ -1,0 +1,88 @@
+name: CD Cloud VM
+
+# Deploys main to the Azure VM after "CI Semantic Versioning" succeeded on main.
+on:
+  workflow_run:
+    workflows: ["CI Semantic Versioning"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-cloud-vm
+  cancel-in-progress: false
+
+env:
+  APP_NAME: backend-cloud
+  APP_PORT: "8000"
+
+jobs:
+  deploy:
+    name: Build and run the container on the VM
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      # main already contains the release commit (VERSION) pushed by semantic-release.
+      - name: Check out main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Read version
+        id: version
+        run: echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up SSH key
+        env:
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          VM_HOST: ${{ secrets.VM_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/vm_key
+          chmod 600 ~/.ssh/vm_key
+          ssh-keyscan -H "$VM_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Copy the repository to the VM
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+        run: |
+          tar --exclude=.git -czf /tmp/app.tar.gz .
+          scp -i ~/.ssh/vm_key /tmp/app.tar.gz "$VM_USER@$VM_HOST:/tmp/app.tar.gz"
+          ssh -i ~/.ssh/vm_key "$VM_USER@$VM_HOST" \
+            "rm -rf ~/$APP_NAME && mkdir -p ~/$APP_NAME && tar -xzf /tmp/app.tar.gz -C ~/$APP_NAME"
+
+      - name: Build the image and replace the container
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ssh -i ~/.ssh/vm_key "$VM_USER@$VM_HOST" bash -s <<EOF
+          set -e
+          cd ~/$APP_NAME
+          docker build -t $APP_NAME:$VERSION -t $APP_NAME:latest .
+          docker rm -f $APP_NAME 2>/dev/null || true
+          docker run -d --name $APP_NAME --restart unless-stopped -p $APP_PORT:8000 $APP_NAME:$VERSION
+          docker image prune -f >/dev/null
+          docker ps --filter name=$APP_NAME
+          EOF
+
+      - name: Health check
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          url="http://$VM_HOST:$APP_PORT/version/"
+          for i in $(seq 1 30); do
+            if body=$(curl -fsS --max-time 5 "$url"); then
+              echo "Response: $body"
+              echo "$body" | grep -q "\"$VERSION\"" || { echo "Expected version $VERSION"; exit 1; }
+              echo "### Deployed $APP_NAME $VERSION to the Azure VM" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Attempt $i/30: not ready yet"; sleep 2
+          done
+          echo "Server did not answer on $url"; exit 1

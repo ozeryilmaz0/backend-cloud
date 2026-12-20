@@ -1,0 +1,10 @@
+from django.urls import re_path
+
+from . import views
+
+# "/?$" makes the trailing slash optional, so "/health" and "/health/" both work
+# (APPEND_SLASH is off, which would otherwise break POST requests without a slash).
+urlpatterns = [
+    re_path(r"^health/?$", views.health, name="health"),
+    re_path(r"^version/?$", views.version, name="version"),
+]

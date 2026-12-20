@@ -1,0 +1,13 @@
+.git
+.github
+.venv
+venv
+__pycache__
+*.pyc
+.ruff_cache
+.pre-commit-config.yaml
+node_modules
+.env
+.env.*
+*.md
+!README.md

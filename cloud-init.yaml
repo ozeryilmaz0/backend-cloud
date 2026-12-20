@@ -1,0 +1,9 @@
+#cloud-config
+# Used by "az vm create --custom-data cloud-init.yaml": installs Docker for the CD workflow.
+package_update: true
+packages:
+  - docker.io
+  - curl
+runcmd:
+  - systemctl enable --now docker
+  - usermod -aG docker azureuser

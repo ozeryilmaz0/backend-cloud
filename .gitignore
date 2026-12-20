@@ -1,0 +1,23 @@
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.ruff_cache/
+db.sqlite3
+
+# Node (semantic-release is installed only in CI)
+node_modules/
+package-lock.json
+
+# Media
+*.mp4
+*.avi
+*.png
+!docs/*.png
