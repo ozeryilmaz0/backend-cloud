@@ -63,3 +63,42 @@ class ResolutionTests(SimpleTestCase):
 
     def test_get_is_not_allowed(self):
         self.assertEqual(self.client.get("/get/resolution").status_code, 405)
+
+
+class GrayscaleTests(SimpleTestCase):
+    def test_returns_grayscale_png_with_and_without_slash(self):
+        for url in ("/convert/grayscale", "/convert/grayscale/"):
+            upload = SimpleUploadedFile("a.png", make_png(), content_type="image/png")
+            res = self.client.post(url, {"image": upload})
+            self.assertEqual(res.status_code, 200, url)
+            self.assertEqual(res["Content-Type"], "image/png")
+            out = Image.open(io.BytesIO(res.content))
+            self.assertEqual(out.mode, "L")
+            self.assertEqual(out.size, (64, 32))
+            # 0.299*200 + 0.587*120 + 0.114*40 = 134.8
+            self.assertAlmostEqual(out.getpixel((0, 0)), 135, delta=1)
+
+    def test_json_accept_returns_base64(self):
+        payload = {"image_base64": base64.b64encode(make_png()).decode()}
+        res = self.client.post(
+            "/convert/grayscale",
+            payload,
+            content_type="application/json",
+            headers={"Accept": "application/json"},
+        )
+        self.assertEqual(res.status_code, 200)
+        out = Image.open(io.BytesIO(base64.b64decode(res.json()["image_base64"])))
+        self.assertEqual(out.mode, "L")
+
+    def test_missing_image_returns_400(self):
+        res = self.client.post("/convert/grayscale")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("error", res.json())
+
+
+class LimitTests(SimpleTestCase):
+    def test_too_many_pixels_returns_400(self):
+        upload = SimpleUploadedFile("big.png", make_png(5000, 4000), content_type="image/png")
+        res = self.client.post("/get/resolution", {"image": upload})
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("pixels", res.json()["error"])

@@ -8,4 +8,5 @@ urlpatterns = [
     re_path(r"^health/?$", views.health, name="health"),
     re_path(r"^version/?$", views.version, name="version"),
     re_path(r"^get/resolution/?$", views.get_resolution, name="get-resolution"),
+    re_path(r"^convert/grayscale/?$", views.convert_grayscale, name="convert-grayscale"),
 ]
