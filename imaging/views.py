@@ -7,12 +7,16 @@ import json
 import logging
 
 from django.conf import settings
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 from PIL import Image, UnidentifiedImageError
 
 log = logging.getLogger("imaging")
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+# Refuse decompression bombs: 16 MP is far above the app's 512x512 paintings.
+Image.MAX_IMAGE_PIXELS = 16_000_000
 
 
 class BadImage(ValueError):
@@ -34,6 +38,8 @@ def read_image_bytes(request) -> bytes:
     """Return the uploaded image bytes from multipart field "image" or JSON "image_base64"."""
     upload = request.FILES.get("image")
     if upload is not None:
+        if upload.size > MAX_UPLOAD_BYTES:
+            raise BadImage("the image is too large (max 10 MB)")
         return upload.read()
     if request.content_type == "application/json":
         try:
@@ -51,8 +57,12 @@ def open_image(raw: bytes) -> Image.Image:
     if not raw:
         raise BadImage("the image is empty")
     try:
-        image = Image.open(io.BytesIO(raw))
-        image.load()
+        image = Image.open(io.BytesIO(raw))  # reads the header only
+        if image.width * image.height > Image.MAX_IMAGE_PIXELS:
+            raise BadImage("the image has too many pixels")
+        image.load()  # decode only after the size check
+    except Image.DecompressionBombError as exc:
+        raise BadImage("the image has too many pixels") from exc
     except (UnidentifiedImageError, OSError) as exc:
         raise BadImage("the file is not a readable image") from exc
     return image
@@ -101,3 +111,39 @@ def get_resolution(request):
             "size_bytes": len(raw),
         }
     )
+
+
+@csrf_exempt
+@require_POST
+def convert_grayscale(request):
+    """POST /convert/grayscale -> grayscale PNG.
+
+    With "Accept: application/json" the PNG is returned as {"image_base64": ...}.
+    """
+    try:
+        raw = read_image_bytes(request)
+        image = open_image(raw)
+    except BadImage as exc:
+        return bad_request("grayscale", request, str(exc))
+    gray = image.convert("L")  # ITU-R 601-2 luma: L = 0.299 R + 0.587 G + 0.114 B
+    buffer = io.BytesIO()
+    gray.save(buffer, format="PNG", optimize=True)
+    png = buffer.getvalue()
+    log.info(
+        "[grayscale] %dx%d %s -> PNG L, %d KB from %s",
+        image.width,
+        image.height,
+        image.format,
+        len(png) // 1024,
+        client_ip(request),
+    )
+    if "application/json" in request.headers.get("Accept", ""):
+        return JsonResponse(
+            {
+                "image_base64": base64.b64encode(png).decode("ascii"),
+                "width": gray.width,
+                "height": gray.height,
+                "mode": gray.mode,
+            }
+        )
+    return HttpResponse(png, content_type="image/png")
